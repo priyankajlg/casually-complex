@@ -203,47 +203,79 @@ def make_cover(hook):
     return path
 
 
-def render_reel(data):
-    cover = make_cover(data["hook"])
 
+    
+           
+def render_reel(data):
+    import base64
+
+    cover = make_cover(data["hook"])
     audio = OUT / "voice.mp3"
     video = OUT / "reel.mp4"
 
-    voice = env("TTS_VOICE", "en-US-AriaNeural")
+    api_key = env("GEMINI_API_KEY", required=True)
 
-    narration = re.sub(
-        r"\s+",
-        " ",
-        data["narration"]
-    ).strip()
+    tts_model = env("GEMINI_TTS_MODEL", "gemini-2.5-flash-preview-tts")
 
-    subprocess.run(
-        [
-            "edge-tts",
-            "--voice", voice,
-            "--text", narration,
-            "--write-media", str(audio)
-        ],
-        check=True
+    url = (
+        "https://generativelanguage.googleapis.com/"
+        f"v1beta/models/{tts_model}:generateContent"
     )
 
+    response = requests.post(
+        url,
+        params={"key": api_key},
+        json={
+            "contents": [{
+                "parts": [{
+                    "text": data["narration"]
+                }]
+            }],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {
+                    "voiceConfig": {
+                        "prebuiltVoiceConfig": {
+                            "voiceName": "Aoede"
+                        }
+                    }
+                }
+            }
+        },
+        timeout=120
+    )
+
+    response.raise_for_status()
+
+    result = response.json()
+    audio_data = result["candidates"][0]["content"]["parts"][0]["inlineData"]["data"]
+
+    pcm = base64.b64decode(audio_data)
+
+    wav = OUT / "voice.wav"
+
+    import wave
+
+    with wave.open(str(wav), "wb") as f:
+        f.setnchannels(1)
+        f.setsampwidth(2)
+        f.setframerate(24000)
+        f.writeframes(pcm)
+
     subprocess.run(
         [
-            "ffmpeg",
-            "-y",
+            "ffmpeg", "-y",
             "-loop", "1",
             "-framerate", "30",
             "-i", str(cover),
-            "-i", str(audio),
+            "-i", str(wav),
             "-vf",
             "zoompan=z='min(zoom+0.00035,1.06)':"
             "d=1:s=1080x1920:fps=30,format=yuv420p",
             "-c:v", "libx264",
             "-preset", "veryfast",
-            "-tune", "stillimage",
             "-c:a", "aac",
             "-b:a", "128k",
-            "-ar", "48000",
             "-shortest",
             "-movflags", "+faststart",
             str(video)
@@ -252,6 +284,7 @@ def render_reel(data):
     )
 
     return video
+
 
 
 def main():
